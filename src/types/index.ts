@@ -144,6 +144,7 @@ export interface Campaign {
   preheader?: string | null
   from_name?: string | null
   from_email?: string | null
+  reply_to?: string | null
   status: CampaignStatus
   batch_size: number
   notes?: string | null

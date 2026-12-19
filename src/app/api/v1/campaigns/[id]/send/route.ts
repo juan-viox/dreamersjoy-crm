@@ -8,6 +8,7 @@ import {
   listUnsubscribeHeaders,
   renderBody,
   resolveFrom,
+  sharesDomainWithReplyTo,
 } from '@/lib/campaign-email'
 
 /**
@@ -75,7 +76,11 @@ export async function POST(
       return NextResponse.json({ error: 'Campaign is cancelled' }, { status: 409 })
     }
 
-    const { from, replyTo } = resolveFrom(campaign.from_name, campaign.from_email)
+    const { from, replyTo } = resolveFrom(
+      campaign.from_name,
+      campaign.from_email,
+      campaign.reply_to
+    )
     if (/noreply@|no-reply@/i.test(from)) {
       return NextResponse.json(
         {
@@ -239,6 +244,15 @@ export async function POST(
       failed,
       remaining: remaining ?? 0,
       postal_address_used: postalAddress,
+      from,
+      reply_to: replyTo,
+      // Not an error, but worth seeing: the point of a separate sending
+      // subdomain is lost if replies come back to the same domain.
+      warning: sharesDomainWithReplyTo(from, replyTo)
+        ? 'From and Reply-To are on the same domain, so this campaign is not ' +
+          'insulating your main mailbox. Send from a subdomain such as ' +
+          'mail.<your-domain> and keep Reply-To on the main one.'
+        : undefined,
     })
   } catch (err) {
     return NextResponse.json(

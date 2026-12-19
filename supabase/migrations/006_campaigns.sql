@@ -22,7 +22,11 @@ create table if not exists campaigns (
   body text not null,
   preheader text,
   from_name text,
+  -- Campaigns send from a dedicated subdomain so a run of cold email cannot
+  -- damage the reputation of the mailbox that sends order confirmations.
   from_email text,
+  -- ...while replies still land in the studio's real inbox.
+  reply_to text,
   status text not null default 'draft'
     check (status in ('draft', 'sending', 'paused', 'sent', 'cancelled')),
   -- How many recipients one /send call is allowed to process. Keeps a

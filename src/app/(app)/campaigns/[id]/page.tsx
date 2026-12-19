@@ -41,6 +41,7 @@ export default function CampaignDetailPage() {
   const [body, setBody] = useState('')
   const [fromName, setFromName] = useState('')
   const [fromEmail, setFromEmail] = useState('')
+  const [replyTo, setReplyTo] = useState('')
   const [batchSize, setBatchSize] = useState(20)
 
   const load = useCallback(async () => {
@@ -60,6 +61,7 @@ export default function CampaignDetailPage() {
       setBody(c.body)
       setFromName(c.from_name ?? '')
       setFromEmail(c.from_email ?? '')
+      setReplyTo(c.reply_to ?? '')
       setBatchSize(c.batch_size ?? 20)
     }
     setRecipients((rRes.data ?? []) as CampaignRecipient[])
@@ -82,6 +84,7 @@ export default function CampaignDetailPage() {
         body,
         from_name: fromName || null,
         from_email: fromEmail || null,
+        reply_to: replyTo || null,
         batch_size: batchSize,
       })
       .eq('id', id)
@@ -182,6 +185,7 @@ export default function CampaignDetailPage() {
     body !== campaign.body ||
     (fromName || null) !== (campaign.from_name ?? null) ||
     (fromEmail || null) !== (campaign.from_email ?? null) ||
+    (replyTo || null) !== (campaign.reply_to ?? null) ||
     batchSize !== (campaign.batch_size ?? 20)
 
   return (
@@ -249,16 +253,33 @@ export default function CampaignDetailPage() {
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">
-              From address — must be a real, monitored mailbox
+              From address — use the sending subdomain
             </label>
             <input
               type="email"
               value={fromEmail}
               onChange={(e) => setFromEmail(e.target.value)}
-              placeholder="hello@dreamersjoystudio.com"
+              placeholder="studio@mail.dreamersjoystudio.com"
               className="w-full"
             />
           </div>
+        </div>
+        <div>
+          <label className="block text-sm font-medium mb-1">
+            Reply-To — where answers should land
+          </label>
+          <input
+            type="email"
+            value={replyTo}
+            onChange={(e) => setReplyTo(e.target.value)}
+            placeholder="hello@dreamersjoystudio.com"
+            className="w-full md:w-1/2"
+          />
+          <p className="text-xs text-slate-500 mt-2">
+            Keep these on two different domains. A mailbox gets filtered because of the domain
+            that <em>sends</em> the mail, so campaigns go out from the subdomain while replies
+            come back to your real inbox, which stays clean.
+          </p>
         </div>
         <div>
           <label className="block text-sm font-medium mb-1">Subject</label>

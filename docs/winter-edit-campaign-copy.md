@@ -15,10 +15,63 @@ sender automatically — do not write them into the body.
 | `{{greeting}}` | `Hi Tara,` when the email is confidently that person's, `Hello,` when it is a shared inbox |
 | `{{company}}` | The business name, or `your team` if we don't have one |
 
-73 of the 147 addresses on the list resolve to a named person; the other 74
+108 of the 147 addresses on the list resolve to a named person; the other 39
 are shared inboxes (`info@`, `office@`) and will read `Hello,`. That is
 deliberate — greeting the wrong person by name is worse than a neutral
-opening.
+opening. Where a chamber directory listed someone's name and their address
+side by side we greet them by name even if the address is a plain Gmail one,
+because the person published the pairing themselves. Where we found the
+address on the business's own website we only greet by name when the address
+itself carries that name, so a colleague's inbox is never greeted as the
+owner.
+
+---
+
+## Which address this sends from
+
+Campaigns go out from a **separate sending subdomain**, not from
+`hello@dreamersjoystudio.com`.
+
+| | Address | Why |
+|---|---|---|
+| **From** | `studio@mail.dreamersjoystudio.com` | Carries the sending reputation. If a run of cold email gets marked as spam, the damage lands here. |
+| **Reply-To** | `hello@dreamersjoystudio.com` | Where answers arrive. Replies are ordinary inbound mail and carry no reputation risk at all. |
+
+The important part: a mailbox gets filtered because of the domain that
+**signs and sends** the message, not the domain in Reply-To. A second mailbox
+on `dreamersjoystudio.com` — `studio@`, `flowers@`, anything — would share
+reputation with `hello@`, so it would protect nothing. Order confirmations
+and client email keep flowing from the main domain while the campaign runs on
+its own subdomain, and the two reputations stay separate.
+
+The sender refuses to send from any address containing `noreply@` or
+`no-reply@`. Cold outreach from a no-reply address reads as bulk mail and
+gives a prospect nowhere to answer.
+
+### Setup required before the first send
+
+1. In Resend → Domains, add **`mail.dreamersjoystudio.com`** and publish the
+   DKIM, SPF and DMARC records it gives you on the DNS for
+   `dreamersjoystudio.com`.
+2. Wait for Resend to show the subdomain **Verified**. This can take a few
+   hours; it is not instant.
+3. In Vercel, set:
+   - `CAMPAIGN_FROM_EMAIL` = `studio@mail.dreamersjoystudio.com`
+   - `CAMPAIGN_REPLY_TO` = `hello@dreamersjoystudio.com`
+   - `CAMPAIGN_POSTAL_ADDRESS` = the mailing address for the footer
+4. Make sure replies to `hello@` actually reach an inbox you read.
+
+Until step 1–2 finish, there is no verified subdomain to send from. Setting
+`CAMPAIGN_FROM_EMAIL` to an unverified domain makes Resend reject the send
+outright, so the schedule below cannot start before the subdomain verifies.
+
+### Why `CAMPAIGN_POSTAL_ADDRESS` is mandatory
+
+CAN-SPAM requires every commercial email to carry a valid physical postal
+address. The sender returns a 503 and sends nothing if the variable is unset
+— it will not quietly fall back to "Wyckoff, NJ", which is not an address. A
+PO box registered to the business satisfies the law and keeps the home
+address off 147 strangers' screens.
 
 ---
 

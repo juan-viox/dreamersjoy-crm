@@ -124,12 +124,39 @@ export function listUnsubscribeHeaders(token: string): Record<string, string> {
   }
 }
 
+/**
+ * Works out the From and Reply-To for a campaign.
+ *
+ * These are deliberately two different addresses. Sender reputation — the
+ * thing that gets a mailbox filtered after a run of cold email — attaches to
+ * the domain that signs the message (the From / DKIM domain), not to
+ * Reply-To. So campaigns go out from a dedicated sending subdomain while
+ * replies land in the studio's real inbox, which stays insulated from
+ * anything the campaign does.
+ *
+ * A second mailbox on the SAME domain would not help: the reputation is
+ * shared across the domain, order confirmations included.
+ */
 export function resolveFrom(
   fromName?: string | null,
-  fromEmail?: string | null
+  fromEmail?: string | null,
+  replyToOverride?: string | null
 ): { from: string; replyTo: string } {
   const email =
-    fromEmail?.trim() || process.env.RESEND_FROM_EMAIL?.trim() || crmConfig.email
+    fromEmail?.trim() || process.env.CAMPAIGN_FROM_EMAIL?.trim() || process.env.RESEND_FROM_EMAIL?.trim() || crmConfig.email
   const name = fromName?.trim() || crmConfig.name
-  return { from: `${name} <${email}>`, replyTo: email }
+  const replyTo =
+    replyToOverride?.trim() || process.env.CAMPAIGN_REPLY_TO?.trim() || crmConfig.email
+  return { from: `${name} <${email}>`, replyTo }
+}
+
+/**
+ * True when From and Reply-To sit on the same registrable domain, i.e. the
+ * campaign is not actually insulating the studio's main mailbox.
+ */
+export function sharesDomainWithReplyTo(from: string, replyTo: string): boolean {
+  const domainOf = (addr: string) => (addr.match(/@([^>\s]+)/)?.[1] ?? '').toLowerCase()
+  const a = domainOf(from)
+  const b = domainOf(replyTo)
+  return Boolean(a) && a === b
 }
