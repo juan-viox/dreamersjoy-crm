@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Loader2, Save } from 'lucide-react'
 import type { Company } from '@/types'
@@ -37,7 +38,18 @@ export default function NewContactPage() {
     setLoading(true)
     setError('')
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      setError(msg)
+      setLoading(false)
+      return
+    }
+
     const { error: insertError } = await supabase.from('contacts').insert({
+      organization_id: orgId,
       first_name: firstName,
       last_name: lastName,
       email: email || null,

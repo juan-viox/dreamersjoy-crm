@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import {
   ArrowLeft, Save, Loader2, Plus, Trash2, ChevronDown, ChevronUp,
@@ -120,9 +121,20 @@ export default function NewWorkflowPage() {
     setSaving(true)
     setError('')
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      setError(msg)
+      setSaving(false)
+      return
+    }
+
     const { error: insertError } = await supabase
       .from('workflows')
       .insert({
+        organization_id: orgId,
         name,
         description: description || null,
         trigger_type: triggerType,

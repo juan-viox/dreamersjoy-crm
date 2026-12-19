@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Send, CheckCircle, XCircle, Loader2, FileDown, Mail } from 'lucide-react'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -131,7 +132,17 @@ export default function InvoiceDetailPage() {
               if (!invoice.contact?.email) {
                 alert('No email address on contact. Activity logged.')
               }
+              let orgId: string
+              try {
+                orgId = await getCurrentOrgId(supabase)
+              } catch (e) {
+                const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+                alert(msg)
+                return
+              }
+
               await supabase.from('activities').insert({
+                organization_id: orgId,
                 contact_id: invoice.contact_id,
                 type: 'email',
                 title: `Invoice ${invoice.invoice_number} sent`,

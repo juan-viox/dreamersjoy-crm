@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Plus, Save, Trash2, Loader2, X, Mail } from 'lucide-react'
 import type { EmailTemplate } from '@/types'
@@ -102,9 +103,20 @@ export default function EmailTemplatesPage() {
 
       if (updateError) { setError(updateError.message); setSaving(false); return }
     } else {
+      let orgId: string
+      try {
+        orgId = await getCurrentOrgId(supabase)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+        setError(msg)
+        setSaving(false)
+        return
+      }
+
       const { error: insertError } = await supabase
         .from('email_templates')
         .insert({
+          organization_id: orgId,
           name, subject, body, category,
           variables: allVars,
           created_by: userId,

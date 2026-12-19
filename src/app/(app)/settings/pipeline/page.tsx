@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Plus, Trash2, Loader2, Save } from 'lucide-react'
 
@@ -80,7 +81,18 @@ export default function PipelineSettingsPage() {
             position: stage.position,
           }).eq('id', stage.id)
         } else {
+          let orgId: string
+          try {
+            orgId = await getCurrentOrgId(supabase)
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+            setError(msg)
+            setLoading(false)
+            return
+          }
+
           await supabase.from('deal_stages').insert({
+            organization_id: orgId,
             name: stage.name,
             color: stage.color,
             position: stage.position,

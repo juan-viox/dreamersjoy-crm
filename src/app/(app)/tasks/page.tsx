@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import TaskItem, { type TaskData, type TaskPriority } from '@/components/tasks/TaskItem'
 import EmptyState from '@/components/shared/EmptyState'
 import {
@@ -101,7 +102,18 @@ export default function TasksPage() {
 
     const { data: { user } } = await supabase.auth.getUser()
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      alert(msg)
+      setAdding(false)
+      return
+    }
+
     await supabase.from('activities').insert({
+      organization_id: orgId,
       user_id: user?.id,
       type: 'task',
       title: newTitle.trim(),

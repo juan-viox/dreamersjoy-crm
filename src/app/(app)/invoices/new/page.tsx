@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Plus, Trash2, Loader2, Save } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
@@ -108,9 +109,20 @@ export default function NewInvoicePage() {
     setError('')
 
     // Create invoice
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      setError(msg)
+      setSaving(false)
+      return
+    }
+
     const { data: invoice, error: invError } = await supabase
       .from('invoices')
       .insert({
+        organization_id: orgId,
         contact_id: contactId || null,
         invoice_number: invoiceNumber,
         issue_date: issueDate,
