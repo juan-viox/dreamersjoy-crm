@@ -1,8 +1,20 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
-/** Paths that never require authentication (browser + API). */
-const publicPaths = ['/login', '/signup', '/auth/callback', '/portal-login']
+/**
+ * Paths that never require authentication (browser + API).
+ *
+ * `/api/public` holds endpoints that email recipients hit without an account
+ * — the unsubscribe link above all. It must stay reachable: an opt-out that
+ * 401s is the same as having no opt-out at all.
+ */
+const publicPaths = [
+  '/login',
+  '/signup',
+  '/auth/callback',
+  '/portal-login',
+  '/api/public',
+]
 
 /**
  * API routes that authenticate themselves via `x-api-key` header instead of

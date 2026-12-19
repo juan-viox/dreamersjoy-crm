@@ -134,6 +134,56 @@ export interface EmailTemplate {
   updated_at: string
 }
 
+export type CampaignStatus = 'draft' | 'sending' | 'paused' | 'sent' | 'cancelled'
+
+export interface Campaign {
+  id: string
+  name: string
+  subject: string
+  body: string
+  preheader?: string | null
+  from_name?: string | null
+  from_email?: string | null
+  status: CampaignStatus
+  batch_size: number
+  notes?: string | null
+  created_by?: string | null
+  created_at: string
+  updated_at: string
+  first_sent_at?: string | null
+  completed_at?: string | null
+}
+
+export type CampaignRecipientStatus =
+  | 'pending'
+  | 'sent'
+  | 'failed'
+  | 'skipped_suppressed'
+  | 'cancelled'
+
+export interface CampaignRecipient {
+  id: string
+  campaign_id: string
+  contact_id?: string | null
+  email: string
+  company_name?: string | null
+  salutation?: string | null
+  status: CampaignRecipientStatus
+  provider_message_id?: string | null
+  error?: string | null
+  sent_at?: string | null
+  created_at: string
+}
+
+export interface EmailSuppression {
+  id: string
+  email: string
+  reason: 'unsubscribed' | 'bounced' | 'complained' | 'manual'
+  source_campaign_id?: string | null
+  note?: string | null
+  created_at: string
+}
+
 export interface Product {
   id: string
   name: string

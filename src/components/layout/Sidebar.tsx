@@ -25,6 +25,7 @@ import {
   CheckSquare,
   BarChart3,
   UsersRound,
+  Megaphone,
 } from 'lucide-react'
 import Avatar from '@/components/shared/Avatar'
 import ThemeToggle from '@/components/shared/ThemeToggle'
@@ -38,6 +39,7 @@ const navItems = [
   { href: '/activities', label: 'Activities', icon: Activity },
   { href: '/tasks', label: 'Tasks', icon: CheckSquare },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { href: '/campaigns', label: 'Campaigns', icon: Megaphone },
   { href: '/automations', label: 'Automations', icon: Zap },
   { href: '/reports', label: 'Reports', icon: BarChart3 },
   { href: '/sites', label: 'Sites', icon: Globe },
