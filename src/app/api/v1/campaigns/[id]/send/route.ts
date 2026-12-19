@@ -188,6 +188,7 @@ export async function POST(
             .eq('id', r.id)
 
           await supabase.from('activities').insert({
+            organization_id: campaign.organization_id,
             contact_id: r.contact_id,
             type: 'email',
             title: `Campaign: ${campaign.name}`,

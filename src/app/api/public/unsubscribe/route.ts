@@ -46,7 +46,7 @@ async function suppress(token: string): Promise<'ok' | 'not_found' | 'error'> {
 
   const { data: recipient, error: lookupError } = await supabase
     .from('campaign_recipients')
-    .select('id, email, campaign_id')
+    .select('id, email, campaign_id, organization_id, contact_id')
     .eq('unsubscribe_token', token)
     .maybeSingle()
 
@@ -58,11 +58,15 @@ async function suppress(token: string): Promise<'ok' | 'not_found' | 'error'> {
 
   const { error: insertError } = await supabase.from('email_suppressions').upsert(
     {
+      organization_id: recipient.organization_id,
       email: recipient.email.toLowerCase(),
       reason: 'unsubscribed',
       source_campaign_id: recipient.campaign_id,
     },
-    { onConflict: 'email', ignoreDuplicates: true }
+    // Suppression is unique per (organization_id, lower(email)) -- the list
+    // is per tenant, so one tenant's opt-out must not silently swallow
+    // another's.
+    { onConflict: 'organization_id,email', ignoreDuplicates: true }
   )
 
   if (insertError) {
@@ -74,7 +78,8 @@ async function suppress(token: string): Promise<'ok' | 'not_found' | 'error'> {
   await supabase
     .from('activities')
     .insert({
-      contact_id: null,
+      organization_id: recipient.organization_id,
+      contact_id: recipient.contact_id ?? null,
       type: 'email',
       title: 'Unsubscribed from email',
       description: `${recipient.email} opted out of marketing email.`,

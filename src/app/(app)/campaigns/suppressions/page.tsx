@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, ShieldX, Plus, Loader2, Trash2 } from 'lucide-react'
 import type { EmailSuppression } from '@/types'
@@ -40,9 +41,17 @@ export default function SuppressionsPage() {
     if (!value) return
     setAdding(true)
     setError('')
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (err) {
+      setAdding(false)
+      setError(err instanceof Error ? err.message : 'Could not resolve your organization.')
+      return
+    }
     const { error: e } = await supabase
       .from('email_suppressions')
-      .insert({ email: value, reason: 'manual' })
+      .insert({ organization_id: orgId, email: value, reason: 'manual' })
     setAdding(false)
     if (e) setError(e.message)
     else {

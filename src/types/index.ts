@@ -138,6 +138,7 @@ export type CampaignStatus = 'draft' | 'sending' | 'paused' | 'sent' | 'cancelle
 
 export interface Campaign {
   id: string
+  organization_id: string
   name: string
   subject: string
   body: string
@@ -164,6 +165,7 @@ export type CampaignRecipientStatus =
 
 export interface CampaignRecipient {
   id: string
+  organization_id: string
   campaign_id: string
   contact_id?: string | null
   email: string
@@ -178,6 +180,7 @@ export interface CampaignRecipient {
 
 export interface EmailSuppression {
   id: string
+  organization_id: string
   email: string
   reason: 'unsubscribed' | 'bounced' | 'complained' | 'manual'
   source_campaign_id?: string | null

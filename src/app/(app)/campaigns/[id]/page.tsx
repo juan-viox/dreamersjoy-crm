@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { ArrowLeft, Loader2, Send, Save, UserPlus, AlertTriangle, CheckCircle } from 'lucide-react'
@@ -112,12 +113,22 @@ export default function CampaignDetailPage() {
       return
     }
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      setAdding(false)
+      setError(e instanceof Error ? e.message : 'Could not resolve your organization.')
+      return
+    }
+
     const existing = new Set(recipients.map((r) => r.email.toLowerCase()))
     const rows = (contacts ?? [])
       .filter((c) => c.email && !existing.has(String(c.email).toLowerCase()))
       .map((c) => {
         const contact = c as unknown as Contact & { company?: { name?: string } | null }
         return {
+          organization_id: orgId,
           campaign_id: id,
           contact_id: contact.id,
           email: String(contact.email),

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Megaphone, Plus, Loader2, ShieldX } from 'lucide-react'
@@ -66,9 +67,18 @@ export default function CampaignsPage() {
   async function createCampaign() {
     if (!newName.trim()) return
     setCreating(true)
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      setCreating(false)
+      alert(e instanceof Error ? e.message : 'Could not resolve your organization.')
+      return
+    }
     const { data, error } = await supabase
       .from('campaigns')
       .insert({
+        organization_id: orgId,
         name: newName.trim(),
         subject: '',
         body: '{{greeting}}\n\n',
