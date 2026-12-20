@@ -23,6 +23,14 @@ const publicPaths = [
  */
 const apiKeyAuthedPrefixes = ['/api/v1/ingest']
 
+/**
+ * Routes called by Vercel Cron rather than by a signed-in person. They
+ * authenticate on `Authorization: Bearer $CRON_SECRET` inside the handler,
+ * and refuse outright when CRON_SECRET is unset, so letting them past the
+ * session check here does not open them up.
+ */
+const cronAuthedPrefixes = ['/api/cron']
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
@@ -33,6 +41,11 @@ export async function middleware(request: NextRequest) {
 
   // ── 2. API routes that use x-api-key auth (handler enforces the check) ──
   if (apiKeyAuthedPrefixes.some((p) => pathname.startsWith(p))) {
+    return NextResponse.next()
+  }
+
+  // ── 2b. Cron routes (handler enforces the CRON_SECRET bearer check) ──
+  if (cronAuthedPrefixes.some((p) => pathname.startsWith(p))) {
     return NextResponse.next()
   }
 

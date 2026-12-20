@@ -16,8 +16,52 @@ import {
   ChevronLeft,
   ChevronRight,
   Lock,
+  CalendarClock,
+  X,
 } from 'lucide-react'
+import { getCurrentOrgId } from '@/lib/current-org'
 import type { Campaign, CampaignRecipient } from '@/types'
+
+interface WaveSchedule {
+  id: string
+  audience_tag: string
+  scheduled_at: string
+  status: string
+  batch_size: number | null
+  result: Record<string, number> | null
+  error: string | null
+}
+
+const SCHEDULE_STATUS_LABEL: Record<string, string> = {
+  scheduled: 'Scheduled',
+  sending: 'Sending now',
+  sent: 'Sent',
+  cancelled: 'Cancelled',
+  failed: 'Failed',
+}
+
+/**
+ * `datetime-local` gives a wall-clock string with no zone. Parsing it with
+ * `new Date()` reads it in the browser's zone, which is what she means by
+ * "9am Tuesday", and toISOString then pins it to a real instant. Storing the
+ * instant rather than the wall-clock string is what keeps a wave scheduled
+ * across the March DST change from drifting by an hour.
+ */
+function localInputToIso(value: string): string | null {
+  if (!value) return null
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+function formatWhen(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
 
 interface SendResult {
   sent: number
@@ -71,8 +115,14 @@ export default function CampaignDetailPage() {
   const [audienceTag, setAudienceTag] = useState('')
   const [testTo, setTestTo] = useState('')
 
+  // Scheduled waves
+  const [schedules, setSchedules] = useState<WaveSchedule[]>([])
+  const [scheduleTag, setScheduleTag] = useState('')
+  const [scheduleAt, setScheduleAt] = useState('')
+  const [schedulingBusy, setSchedulingBusy] = useState(false)
+
   const load = useCallback(async () => {
-    const [cRes, rRes, tplRes, tagList] = await Promise.all([
+    const [cRes, rRes, tplRes, tagList, schedRes] = await Promise.all([
       supabase.from('campaigns').select('*').eq('id', id).maybeSingle(),
       supabase
         .from('campaign_recipients')
@@ -81,6 +131,11 @@ export default function CampaignDetailPage() {
         .order('created_at', { ascending: true }),
       supabase.from('email_templates').select('id, name, subject, body').order('name'),
       listAudienceTags(supabase).catch(() => []),
+      supabase
+        .from('campaign_schedules')
+        .select('id, audience_tag, scheduled_at, status, batch_size, result, error')
+        .eq('campaign_id', id)
+        .order('scheduled_at', { ascending: true }),
     ])
 
     if (cRes.data) {
@@ -99,6 +154,7 @@ export default function CampaignDetailPage() {
     setRecipients((rRes.data ?? []) as CampaignRecipient[])
     setTemplates((tplRes.data ?? []) as TemplateRow[])
     setTags(tagList)
+    setSchedules((schedRes.data ?? []) as WaveSchedule[])
 
     if (!cRes.data?.test_sent_to) {
       const { data: auth } = await supabase.auth.getUser()
@@ -226,6 +282,63 @@ export default function CampaignDetailPage() {
     }
     setSending(false)
     load()
+  }
+
+  async function addSchedule() {
+    const iso = localInputToIso(scheduleAt)
+    if (!scheduleTag) {
+      setError('Choose which wave to schedule.')
+      return
+    }
+    if (!iso) {
+      setError('Choose a date and time for this wave.')
+      return
+    }
+    if (new Date(iso).getTime() <= Date.now()) {
+      setError('That time is in the past. Pick a time still to come.')
+      return
+    }
+
+    setSchedulingBusy(true)
+    setError('')
+    try {
+      const orgId = await getCurrentOrgId(supabase)
+      const { error: e } = await supabase.from('campaign_schedules').insert({
+        organization_id: orgId,
+        campaign_id: id,
+        audience_tag: scheduleTag,
+        scheduled_at: iso,
+        // Null means "everyone on this wave", which is what a wave is.
+        batch_size: null,
+      })
+      if (e) {
+        // The partial unique index is the thing that stops the same wave
+        // being queued twice, so say what it means rather than leak it.
+        setError(
+          e.code === '23505'
+            ? `"${scheduleTag}" is already scheduled on this campaign. Cancel that one first to move it.`
+            : e.message
+        )
+      } else {
+        setScheduleAt('')
+        setScheduleTag('')
+        load()
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+    setSchedulingBusy(false)
+  }
+
+  async function cancelSchedule(scheduleId: string, tag: string) {
+    if (!confirm(`Cancel the scheduled send to "${tag}"?`)) return
+    setError('')
+    const { error: e } = await supabase
+      .from('campaign_schedules')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('id', scheduleId)
+    if (e) setError(e.message)
+    else load()
   }
 
   const counts = useMemo(
@@ -637,6 +750,103 @@ export default function CampaignDetailPage() {
                 ? `Sending is unlocked. Each press sends up to ${batchSize}.`
                 : 'Send the test first and read it. This unlocks once you confirm it looks right.'}
             </p>
+          </div>
+
+          {/* ---- Schedule waves ---- */}
+          <div className="card space-y-3">
+            <h2 className="font-semibold flex items-center gap-2">
+              <CalendarClock className="w-4 h-4" /> Schedule waves
+            </h2>
+            <p className="text-xs text-slate-500">
+              Queue each wave for a date and time and it goes out on its own. Set them all up
+              in one sitting — nothing sends until you have confirmed the test.
+            </p>
+
+            {schedules.length > 0 && (
+              <ul className="space-y-2">
+                {schedules.map((s) => {
+                  const pending = s.status === 'scheduled' || s.status === 'sending'
+                  return (
+                    <li
+                      key={s.id}
+                      className="flex items-start justify-between gap-2 text-sm border border-slate-200 rounded-lg px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{s.audience_tag}</div>
+                        <div className="text-xs text-slate-500">
+                          {formatWhen(s.scheduled_at)}
+                          {' · '}
+                          {SCHEDULE_STATUS_LABEL[s.status] ?? s.status}
+                          {s.result?.sent != null && ` · ${s.result.sent} sent`}
+                        </div>
+                        {s.error && (
+                          <div className="text-xs text-red-600 mt-1 break-words">{s.error}</div>
+                        )}
+                      </div>
+                      {pending && (
+                        <button
+                          onClick={() => cancelSchedule(s.id, s.audience_tag)}
+                          className="btn btn-ghost btn-sm shrink-0"
+                          title="Cancel this scheduled send"
+                          aria-label={`Cancel scheduled send to ${s.audience_tag}`}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
+            <div className="space-y-2">
+              <label className="block">
+                <span className="text-xs text-slate-600">Wave</span>
+                <select
+                  value={scheduleTag}
+                  onChange={(e) => setScheduleTag(e.target.value)}
+                  className="input w-full"
+                >
+                  <option value="">Choose a tag…</option>
+                  {tags.map((t) => (
+                    <option key={t.tag} value={t.tag}>
+                      {t.tag} ({t.count})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-xs text-slate-600">Date and time</span>
+                <input
+                  type="datetime-local"
+                  value={scheduleAt}
+                  onChange={(e) => setScheduleAt(e.target.value)}
+                  className="input w-full"
+                />
+              </label>
+
+              <button
+                onClick={addSchedule}
+                disabled={schedulingBusy || !scheduleTag || !scheduleAt}
+                className="btn btn-secondary w-full justify-center"
+              >
+                {schedulingBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CalendarClock className="w-4 h-4" />
+                )}
+                Schedule this wave
+              </button>
+            </div>
+
+            {!testConfirmed && schedules.some((s) => s.status === 'scheduled') && (
+              <p className="text-xs text-amber-700 flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                Waves are queued but sending is still locked. Send the test and confirm it, or
+                these will fail when their time comes.
+              </p>
+            )}
           </div>
 
           {recipients.length > 0 && (
