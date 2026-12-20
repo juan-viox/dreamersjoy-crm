@@ -154,6 +154,12 @@ export interface Campaign {
   updated_at: string
   first_sent_at?: string | null
   completed_at?: string | null
+  /** The contact tag whose members make up this campaign's audience. */
+  audience_tag?: string | null
+  template_id?: string | null
+  test_sent_at?: string | null
+  test_confirmed_at?: string | null
+  test_sent_to?: string | null
 }
 
 export type CampaignRecipientStatus =

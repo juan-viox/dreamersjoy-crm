@@ -46,25 +46,62 @@ export function unsubscribeUrl(token: string): string {
 }
 
 export interface RecipientVars {
+  /** First name, when we are confident the inbox belongs to that person. */
   salutation?: string | null
   companyName?: string | null
+  lastName?: string | null
+  jobTitle?: string | null
   email: string
 }
 
 /**
- * Substitutes the handful of placeholders a campaign body may use.
+ * The merge fields a campaign body may use, keyed by their normalised name.
+ *
+ * Normalisation strips everything that is not a letter or a digit and lowers
+ * the case, so {{First Name}}, {{first_name}} and {{FIRSTNAME}} are all the
+ * same field. That is deliberate: the person writing the copy should not have
+ * to match an exact spelling for the email to come out right.
+ */
+function mergeValues(v: RecipientVars): Record<string, string> {
+  const first = v.salutation?.trim() ?? ''
+  return {
+    greeting: first ? `Hi ${first},` : 'Hello,',
+    firstname: first,
+    lastname: v.lastName?.trim() ?? '',
+    companyname: v.companyName?.trim() ?? 'your team',
+    company: v.companyName?.trim() ?? 'your team',
+    jobtitle: v.jobTitle?.trim() ?? '',
+    businessname: crmConfig.name,
+    email: v.email,
+  }
+}
+
+/** The field names offered in the composer, in the order they are shown. */
+export const MERGE_FIELDS = [
+  '{{greeting}}',
+  '{{First Name}}',
+  '{{Last Name}}',
+  '{{Company Name}}',
+  '{{Job Title}}',
+] as const
+
+/**
+ * Substitutes the merge fields in a campaign body.
  *
  * {{greeting}} resolves to "Hi <name>," when we are confident the address
  * belongs to that person, and to a neutral "Hello," when we are not — so a
  * list built from published inbox addresses never greets the wrong person.
+ *
+ * An unrecognised field is left in place rather than blanked out. A typo then
+ * shows up as {{Frist Name}} in the preview, where it can be caught, instead
+ * of silently vanishing from every copy of the email.
  */
 export function renderBody(body: string, v: RecipientVars): string {
-  const greeting = v.salutation ? `Hi ${v.salutation},` : 'Hello,'
-  return body
-    .replace(/\{\{\s*greeting\s*\}\}/gi, greeting)
-    .replace(/\{\{\s*first_name\s*\}\}/gi, v.salutation ?? '')
-    .replace(/\{\{\s*company\s*\}\}/gi, v.companyName ?? 'your team')
-    .replace(/\{\{\s*business_name\s*\}\}/gi, crmConfig.name)
+  const values = mergeValues(v)
+  return body.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (whole, rawKey: string) => {
+    const key = rawKey.toLowerCase().replace(/[^a-z0-9]/g, '')
+    return key in values ? values[key] : whole
+  })
 }
 
 function escapeHtml(s: string): string {
