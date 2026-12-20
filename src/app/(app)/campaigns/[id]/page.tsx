@@ -1,18 +1,37 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import { getCurrentOrgId } from '@/lib/current-org'
+import { listAudienceTags, resolveAudience, type Audience } from '@/lib/campaign-audience'
+import { MERGE_FIELDS, renderBody } from '@/lib/campaign-email'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { ArrowLeft, Loader2, Send, Save, UserPlus, AlertTriangle, CheckCircle } from 'lucide-react'
-import type { Campaign, CampaignRecipient, Contact } from '@/types'
+import {
+  ArrowLeft,
+  Loader2,
+  Send,
+  Save,
+  AlertTriangle,
+  CheckCircle,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+} from 'lucide-react'
+import type { Campaign, CampaignRecipient } from '@/types'
 
 interface SendResult {
   sent: number
   skipped: number
   failed: number
   remaining: number
+  warning?: string
+}
+
+interface TemplateRow {
+  id: string
+  name: string
+  subject: string
+  body: string
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -29,12 +48,17 @@ export default function CampaignDetailPage() {
 
   const [campaign, setCampaign] = useState<Campaign | null>(null)
   const [recipients, setRecipients] = useState<CampaignRecipient[]>([])
+  const [tags, setTags] = useState<{ tag: string; count: number }[]>([])
+  const [templates, setTemplates] = useState<TemplateRow[]>([])
+  const [audience, setAudience] = useState<Audience | null>(null)
+
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [sending, setSending] = useState(false)
+  const [testing, setTesting] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<SendResult | null>(null)
-  const [adding, setAdding] = useState(false)
+  const [previewIndex, setPreviewIndex] = useState(0)
 
   // Editable fields
   const [name, setName] = useState('')
@@ -43,17 +67,22 @@ export default function CampaignDetailPage() {
   const [fromName, setFromName] = useState('')
   const [fromEmail, setFromEmail] = useState('')
   const [replyTo, setReplyTo] = useState('')
-  const [batchSize, setBatchSize] = useState(20)
+  const [batchSize, setBatchSize] = useState(30)
+  const [audienceTag, setAudienceTag] = useState('')
+  const [testTo, setTestTo] = useState('')
 
   const load = useCallback(async () => {
-    const [cRes, rRes] = await Promise.all([
+    const [cRes, rRes, tplRes, tagList] = await Promise.all([
       supabase.from('campaigns').select('*').eq('id', id).maybeSingle(),
       supabase
         .from('campaign_recipients')
         .select('*')
         .eq('campaign_id', id)
         .order('created_at', { ascending: true }),
+      supabase.from('email_templates').select('id, name, subject, body').order('name'),
+      listAudienceTags(supabase).catch(() => []),
     ])
+
     if (cRes.data) {
       const c = cRes.data as Campaign
       setCampaign(c)
@@ -63,16 +92,48 @@ export default function CampaignDetailPage() {
       setFromName(c.from_name ?? '')
       setFromEmail(c.from_email ?? '')
       setReplyTo(c.reply_to ?? '')
-      setBatchSize(c.batch_size ?? 20)
+      setBatchSize(c.batch_size ?? 30)
+      setAudienceTag(c.audience_tag ?? '')
+      if (c.test_sent_to) setTestTo(c.test_sent_to)
     }
     setRecipients((rRes.data ?? []) as CampaignRecipient[])
+    setTemplates((tplRes.data ?? []) as TemplateRow[])
+    setTags(tagList)
+
+    if (!cRes.data?.test_sent_to) {
+      const { data: auth } = await supabase.auth.getUser()
+      if (auth?.user?.email) setTestTo((v) => v || auth.user!.email!)
+    }
+
     setLoading(false)
   }, [id, supabase])
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount data fetch; load() sets state once the query resolves
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount data fetch; load() sets state once the queries resolve
     load()
   }, [load])
+
+  // Recompute the audience whenever the chosen tag changes. Nothing is
+  // cleared here, and there is no separate loading flag: the resolved
+  // audience carries its own tag, so "still loading" is simply "what we hold
+  // does not match what is selected", and a leftover from a previous
+  // selection is ignored in render rather than blanked out.
+  useEffect(() => {
+    let cancelled = false
+    if (!audienceTag) return
+    resolveAudience(supabase, audienceTag)
+      .then((a) => {
+        if (cancelled) return
+        setAudience(a)
+        setPreviewIndex(0)
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [audienceTag, supabase])
 
   async function save() {
     setSaving(true)
@@ -87,6 +148,7 @@ export default function CampaignDetailPage() {
         from_email: fromEmail || null,
         reply_to: replyTo || null,
         batch_size: batchSize,
+        audience_tag: audienceTag || null,
       })
       .eq('id', id)
     setSaving(false)
@@ -94,65 +156,60 @@ export default function CampaignDetailPage() {
     else load()
   }
 
-  /**
-   * Pulls contacts into this campaign. Anyone already on the campaign is left
-   * alone (the unique index on campaign_id + email handles the rest), and
-   * contacts without an email address are skipped.
-   */
-  async function addContacts() {
-    setAdding(true)
+  function applyTemplate(templateId: string) {
+    if (!templateId) return
+    const tpl = templates.find((t) => t.id === templateId)
+    if (!tpl) return
+    if (
+      (subject.trim() || body.trim().length > 15) &&
+      !confirm(`Replace the subject and message with "${tpl.name}"?`)
+    )
+      return
+    setSubject(tpl.subject)
+    setBody(tpl.body)
+  }
+
+  async function sendTest() {
+    const to = testTo.trim()
+    if (!to) {
+      setError('Enter an address to send the test to.')
+      return
+    }
+    setTesting(true)
     setError('')
-    const { data: contacts, error: cErr } = await supabase
-      .from('contacts')
-      .select('id, first_name, last_name, email, company:companies(name)')
-      .not('email', 'is', null)
-
-    if (cErr) {
-      setAdding(false)
-      setError(cErr.message)
-      return
-    }
-
-    let orgId: string
+    setResult(null)
     try {
-      orgId = await getCurrentOrgId(supabase)
-    } catch (e) {
-      setAdding(false)
-      setError(e instanceof Error ? e.message : 'Could not resolve your organization.')
-      return
-    }
-
-    const existing = new Set(recipients.map((r) => r.email.toLowerCase()))
-    const rows = (contacts ?? [])
-      .filter((c) => c.email && !existing.has(String(c.email).toLowerCase()))
-      .map((c) => {
-        const contact = c as unknown as Contact & { company?: { name?: string } | null }
-        return {
-          organization_id: orgId,
-          campaign_id: id,
-          contact_id: contact.id,
-          email: String(contact.email),
-          company_name: contact.company?.name ?? null,
-          salutation: contact.first_name || null,
-        }
+      const res = await fetch(`/api/v1/campaigns/${id}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'test', to }),
       })
-
-    if (rows.length === 0) {
-      setAdding(false)
-      setError('No new contacts with an email address to add.')
-      return
+      const payload = await res.json()
+      if (!res.ok) setError(payload.error ?? `Test failed (${res.status})`)
+      else setResult({ sent: 1, skipped: 0, failed: 0, remaining: 0, warning: payload.warning })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
     }
+    setTesting(false)
+    load()
+  }
 
-    const { error: insErr } = await supabase.from('campaign_recipients').insert(rows)
-    setAdding(false)
-    if (insErr) setError(insErr.message)
+  async function confirmTest() {
+    setError('')
+    const { error: e } = await supabase
+      .from('campaigns')
+      .update({ test_confirmed_at: new Date().toISOString() })
+      .eq('id', id)
+    if (e) setError(e.message)
     else load()
   }
 
   async function sendBatch() {
+    const n = Math.min(batchSize, toGo)
     if (
       !confirm(
-        `Send the next batch of up to ${batchSize} emails?\n\nThis sends real email and cannot be undone.`
+        `Send to the next ${n} ${n === 1 ? 'person' : 'people'} on "${audienceTag}"?\n\n` +
+          `This sends real email and cannot be undone.`
       )
     )
       return
@@ -162,17 +219,50 @@ export default function CampaignDetailPage() {
     try {
       const res = await fetch(`/api/v1/campaigns/${id}/send`, { method: 'POST' })
       const payload = await res.json()
-      if (!res.ok) {
-        setError(payload.error ?? `Send failed (${res.status})`)
-      } else {
-        setResult(payload as SendResult)
-      }
+      if (!res.ok) setError(payload.error ?? `Send failed (${res.status})`)
+      else setResult(payload as SendResult)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
     setSending(false)
     load()
   }
+
+  const counts = useMemo(
+    () =>
+      recipients.reduce<Record<string, number>>((acc, r) => {
+        acc[r.status] = (acc[r.status] ?? 0) + 1
+        return acc
+      }, {}),
+    [recipients]
+  )
+
+  /**
+   * The resolved audience, but only while it still matches the chosen tag —
+   * otherwise it is a leftover from the previous selection.
+   */
+  const current = audience && audience.tag === audienceTag ? audience : null
+  const audienceLoading = Boolean(audienceTag) && !current
+
+  /**
+   * Addresses this campaign is finished with. A ledger row still sitting at
+   * 'pending' is NOT finished — it was written but never went out — so it
+   * stays on the to-go list, which is also how the send route treats it.
+   */
+  const settled = useMemo(
+    () =>
+      new Set(
+        recipients.filter((r) => r.status !== 'pending').map((r) => r.email.toLowerCase())
+      ),
+    [recipients]
+  )
+
+  /** Everyone on the tag who has not been dealt with yet, in send order. */
+  const toGoList = useMemo(
+    () => (current?.members ?? []).filter((m) => !settled.has(m.email.toLowerCase())),
+    [current, settled]
+  )
+  const toGo = toGoList.length
 
   if (loading) return <div className="card animate-shimmer h-64" />
   if (!campaign)
@@ -185,11 +275,6 @@ export default function CampaignDetailPage() {
       </div>
     )
 
-  const counts = recipients.reduce<Record<string, number>>((acc, r) => {
-    acc[r.status] = (acc[r.status] ?? 0) + 1
-    return acc
-  }, {})
-  const pending = counts.pending ?? 0
   const unsaved =
     name !== campaign.name ||
     subject !== campaign.subject ||
@@ -197,7 +282,26 @@ export default function CampaignDetailPage() {
     (fromName || null) !== (campaign.from_name ?? null) ||
     (fromEmail || null) !== (campaign.from_email ?? null) ||
     (replyTo || null) !== (campaign.reply_to ?? null) ||
-    batchSize !== (campaign.batch_size ?? 20)
+    batchSize !== (campaign.batch_size ?? 30) ||
+    (audienceTag || null) !== (campaign.audience_tag ?? null)
+
+  const testConfirmed = Boolean(campaign.test_confirmed_at)
+  const testSent = Boolean(campaign.test_sent_at)
+
+  const previewMember = toGoList[previewIndex] ?? current?.members[0] ?? null
+  const previewVars = previewMember
+    ? {
+        salutation: previewMember.first_name,
+        lastName: previewMember.last_name,
+        jobTitle: previewMember.job_title,
+        companyName: previewMember.company_name,
+        email: previewMember.email,
+      }
+    : null
+
+  const fromLine = `${fromName || 'DreamersJoy Floral Studio'} <${
+    fromEmail || 'not set — the default sending address will be used'
+  }>`
 
   return (
     <div className="space-y-6">
@@ -205,29 +309,23 @@ export default function CampaignDetailPage() {
         <Link href="/campaigns" className="btn btn-ghost">
           <ArrowLeft className="w-4 h-4" /> Campaigns
         </Link>
-        <div className="flex items-center gap-3">
-          <button onClick={save} disabled={saving || !unsaved} className="btn btn-secondary">
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            {unsaved ? 'Save changes' : 'Saved'}
-          </button>
-          <button
-            onClick={sendBatch}
-            disabled={sending || pending === 0 || unsaved || !subject.trim()}
-            className="btn btn-primary"
-            title={
-              unsaved
-                ? 'Save your changes first'
-                : !subject.trim()
-                  ? 'Add a subject line first'
-                  : pending === 0
-                    ? 'No recipients left to send'
-                    : undefined
-            }
-          >
-            {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            Send next {Math.min(batchSize, pending)}
-          </button>
-        </div>
+        <button onClick={save} disabled={saving || !unsaved} className="btn btn-secondary">
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          {unsaved ? 'Save changes' : 'Saved'}
+        </button>
+      </div>
+
+      <div>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="w-full text-2xl font-bold border-0 px-0 focus:ring-0 bg-transparent"
+          aria-label="Campaign name"
+        />
+        <p className="text-sm text-slate-500">
+          One message to everyone carrying a tag, with each person&rsquo;s name and company merged
+          in.
+        </p>
       </div>
 
       {error && (
@@ -240,160 +338,334 @@ export default function CampaignDetailPage() {
       {result && (
         <div className="card flex items-start gap-3 border-l-4 border-emerald-500">
           <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-          <p className="text-sm">
-            Sent {result.sent}. Skipped {result.skipped} who had opted out. Failed {result.failed}.{' '}
-            {result.remaining} still to go.
-          </p>
+          <div className="text-sm">
+            <p>
+              Sent {result.sent}. Skipped {result.skipped} who had opted out. Failed{' '}
+              {result.failed}. {result.remaining} still to go.
+            </p>
+            {result.warning && <p className="text-amber-700 mt-1">{result.warning}</p>}
+          </div>
         </div>
       )}
 
-      <div className="card space-y-4">
-        <div>
-          <label className="block text-sm font-medium mb-1">Campaign name</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} className="w-full" />
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium mb-1">From name</label>
-            <input
-              value={fromName}
-              onChange={(e) => setFromName(e.target.value)}
-              placeholder="Sarah at DreamersJoy Floral Studio"
-              className="w-full"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">
-              From address — use the sending subdomain
-            </label>
-            <input
-              type="email"
-              value={fromEmail}
-              onChange={(e) => setFromEmail(e.target.value)}
-              placeholder="studio@mail.dreamersjoystudio.com"
-              className="w-full"
-            />
-          </div>
-        </div>
-        <div>
-          <label className="block text-sm font-medium mb-1">
-            Reply-To — where answers should land
-          </label>
-          <input
-            type="email"
-            value={replyTo}
-            onChange={(e) => setReplyTo(e.target.value)}
-            placeholder="hello@dreamersjoystudio.com"
-            className="w-full md:w-1/2"
-          />
-          <p className="text-xs text-slate-500 mt-2">
-            Keep these on two different domains. A mailbox gets filtered because of the domain
-            that <em>sends</em> the mail, so campaigns go out from the subdomain while replies
-            come back to your real inbox, which stays clean.
-          </p>
-        </div>
-        <div>
-          <label className="block text-sm font-medium mb-1">Subject</label>
-          <input
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="w-full"
-            placeholder="Fresh flowers for your reception desk, from a studio down the road"
-          />
-        </div>
-        <div>
-          <label className="block text-sm font-medium mb-1">
-            Message —{' '}
-            <span className="font-normal text-slate-500">
-              {'{{greeting}}'} becomes &ldquo;Hi Sarah,&rdquo; when we know the name and
-              &ldquo;Hello,&rdquo; when we don&rsquo;t. {'{{company}}'} is the business name.
-            </span>
-          </label>
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={16}
-            className="w-full font-mono text-sm"
-          />
-          <p className="text-xs text-slate-500 mt-2">
-            Your studio name, postal address and an unsubscribe link are added to the bottom of
-            every message automatically. You don&rsquo;t need to write them here, and they
-            can&rsquo;t be removed.
-          </p>
-        </div>
-        <div className="w-48">
-          <label className="block text-sm font-medium mb-1">Emails per batch</label>
-          <input
-            type="number"
-            min={1}
-            max={200}
-            value={batchSize}
-            onChange={(e) => setBatchSize(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
-            className="w-full"
-          />
-        </div>
-      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        {/* ---- Composer ---- */}
+        <div className="lg:col-span-2 space-y-6">
+          <div className="card space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">Who is this going to</label>
+              <select
+                value={audienceTag}
+                onChange={(e) => setAudienceTag(e.target.value)}
+                className="w-full"
+              >
+                <option value="">Choose a tag…</option>
+                {tags.map((t) => (
+                  <option key={t.tag} value={t.tag}>
+                    {t.tag} ({t.count})
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500 mt-2">
+                Everyone in Contacts carrying this tag. Tag people in Contacts to add them to a
+                send; anyone who has opted out is removed automatically.
+              </p>
+            </div>
 
-      <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-semibold">Recipients ({recipients.length})</h2>
-          <button onClick={addContacts} disabled={adding} className="btn btn-secondary">
-            {adding ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+            <div>
+              <label className="block text-sm font-medium mb-1">Start from a template</label>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  applyTemplate(e.target.value)
+                  e.currentTarget.value = ''
+                }}
+                className="w-full"
+              >
+                <option value="">Write it from scratch</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="card space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">Subject</label>
+              <input
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="w-full"
+                placeholder="Fresh flowers for your reception area — a studio here in Wyckoff"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Message</label>
+              <textarea
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                rows={18}
+                className="w-full font-mono text-sm"
+              />
+              <p className="text-xs text-slate-500 mt-2">
+                {MERGE_FIELDS.map((f) => (
+                  <code key={f} className="mr-2 px-1 py-0.5 bg-slate-100 rounded">
+                    {f}
+                  </code>
+                ))}
+                <br />
+                <span className="inline-block mt-2">
+                  Capitals and spaces do not matter. {'{{greeting}}'} becomes &ldquo;Hi
+                  Sarah,&rdquo; when we know the name and &ldquo;Hello,&rdquo; when we don&rsquo;t.
+                  Your studio name, town and an unsubscribe link are added automatically.
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="card space-y-4">
+            <h2 className="font-semibold">Sending addresses</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">From name</label>
+                <input
+                  value={fromName}
+                  onChange={(e) => setFromName(e.target.value)}
+                  placeholder="Sarah at DreamersJoy Floral Studio"
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">From address</label>
+                <input
+                  type="email"
+                  value={fromEmail}
+                  onChange={(e) => setFromEmail(e.target.value)}
+                  placeholder="hello@dreamersjoystudio.com"
+                  className="w-full"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">
+                Replies go to
+              </label>
+              <input
+                type="email"
+                value={replyTo}
+                onChange={(e) => setReplyTo(e.target.value)}
+                placeholder="hello@dreamersjoystudio.com"
+                className="w-full md:w-1/2"
+              />
+            </div>
+            <div className="w-48">
+              <label className="block text-sm font-medium mb-1">Emails per batch</label>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                value={batchSize}
+                onChange={(e) =>
+                  setBatchSize(Math.max(1, Math.min(200, Number(e.target.value) || 1)))
+                }
+                className="w-full"
+              />
+              <p className="text-xs text-slate-500 mt-2">
+                How many go out each time you press send. Spread the batches over days rather
+                than hours.
+              </p>
+            </div>
+          </div>
+
+          {/* ---- Preview ---- */}
+          <div className="card">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-semibold">Preview</h2>
+              {toGoList.length > 0 && (
+                <div className="flex items-center gap-2 text-sm">
+                  <button
+                    onClick={() => setPreviewIndex((i) => Math.max(0, i - 1))}
+                    disabled={previewIndex === 0}
+                    className="btn btn-ghost px-2"
+                    aria-label="Previous recipient"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-slate-500 tabular-nums">
+                    {previewIndex + 1} of {toGoList.length}
+                  </span>
+                  <button
+                    onClick={() =>
+                      setPreviewIndex((i) => Math.min(toGoList.length - 1, i + 1))
+                    }
+                    disabled={previewIndex >= toGoList.length - 1}
+                    className="btn btn-ghost px-2"
+                    aria-label="Next recipient"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!previewVars ? (
+              <p className="text-sm text-slate-500">
+                Choose a tag above to see what each person will receive.
+              </p>
             ) : (
-              <UserPlus className="w-4 h-4" />
+              <div className="space-y-3">
+                <div className="text-sm text-slate-500">
+                  To: <span className="text-slate-800">{previewVars.email}</span>
+                </div>
+                <div className="font-semibold">
+                  {renderBody(subject, previewVars) || (
+                    <span className="italic text-slate-400">No subject yet</span>
+                  )}
+                </div>
+                <div className="whitespace-pre-wrap text-[15px] leading-relaxed border-t border-slate-100 pt-3">
+                  {renderBody(body, previewVars)}
+                </div>
+              </div>
             )}
-            Add all contacts with an email
-          </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-3 mb-4 text-sm">
-          {Object.entries(STATUS_LABEL).map(([k, label]) =>
-            counts[k] ? (
-              <span key={k} className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                {label}: {counts[k]}
-              </span>
-            ) : null
+        {/* ---- Audience panel ---- */}
+        <div className="space-y-6">
+          <div className="card">
+            <div className="text-4xl font-bold tabular-nums">
+              {audienceLoading ? <Loader2 className="w-7 h-7 animate-spin" /> : toGo}
+            </div>
+            <p className="text-sm text-slate-500 mt-1">
+              {current
+                ? `will receive this, of ${current.tagged} tagged`
+                : 'no tag chosen yet'}
+            </p>
+            {current && current.suppressed > 0 && (
+              <p className="text-sm text-slate-500 mt-1">
+                {current.suppressed} asked us to stop, skipped
+              </p>
+            )}
+            {counts.sent ? (
+              <p className="text-sm text-slate-500 mt-1">
+                {counts.sent} already sent on this campaign
+              </p>
+            ) : null}
+
+            <div className="border-t border-slate-100 mt-4 pt-4 space-y-1 text-sm text-slate-600">
+              <div className="break-words">
+                From <span className="text-slate-800">{fromLine}</span>
+              </div>
+              <div className="break-words">
+                Replies go to{' '}
+                <span className="text-slate-800">
+                  {replyTo || 'hello@dreamersjoystudio.com'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="card space-y-3">
+            <div>
+              <label className="block text-sm font-medium mb-1">Send the test to</label>
+              <input
+                type="email"
+                value={testTo}
+                onChange={(e) => setTestTo(e.target.value)}
+                className="w-full"
+                placeholder="you@example.com"
+              />
+            </div>
+
+            <button
+              onClick={sendTest}
+              disabled={testing || unsaved || !subject.trim() || !previewVars}
+              className="btn btn-secondary w-full justify-center"
+              title={
+                unsaved
+                  ? 'Save your changes first'
+                  : !subject.trim()
+                    ? 'Add a subject line first'
+                    : !previewVars
+                      ? 'Choose a tag first'
+                      : undefined
+              }
+            >
+              {testing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              Send a test to 1
+            </button>
+
+            {testSent && !testConfirmed && (
+              <button onClick={confirmTest} className="btn btn-primary w-full justify-center">
+                <CheckCircle className="w-4 h-4" /> It looks right — unlock sending
+              </button>
+            )}
+
+            <button
+              onClick={sendBatch}
+              disabled={sending || unsaved || toGo === 0 || !subject.trim() || !testConfirmed}
+              className="btn btn-primary w-full justify-center"
+              title={
+                !testConfirmed
+                  ? 'Send the test first and confirm it looks right'
+                  : unsaved
+                    ? 'Save your changes first'
+                    : toGo === 0
+                      ? 'Nobody left to send to'
+                      : undefined
+              }
+            >
+              {sending ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : testConfirmed ? (
+                <Send className="w-4 h-4" />
+              ) : (
+                <Lock className="w-4 h-4" />
+              )}
+              Send to next {Math.min(batchSize, toGo)}
+            </button>
+
+            <p className="text-xs text-slate-500">
+              {testConfirmed
+                ? `Sending is unlocked. Each press sends up to ${batchSize}.`
+                : 'Send the test first and read it. This unlocks once you confirm it looks right.'}
+            </p>
+          </div>
+
+          {recipients.length > 0 && (
+            <div className="card">
+              <h2 className="font-semibold mb-3">Already sent</h2>
+              <div className="flex flex-wrap gap-2 text-sm">
+                {Object.entries(STATUS_LABEL).map(([k, label]) =>
+                  counts[k] ? (
+                    <span key={k} className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                      {label}: {counts[k]}
+                    </span>
+                  ) : null
+                )}
+              </div>
+              {counts.failed ? (
+                <ul className="mt-3 space-y-1 text-xs text-red-600">
+                  {recipients
+                    .filter((r) => r.status === 'failed')
+                    .slice(0, 10)
+                    .map((r) => (
+                      <li key={r.id} className="truncate" title={r.error ?? ''}>
+                        {r.email}: {r.error}
+                      </li>
+                    ))}
+                </ul>
+              ) : null}
+            </div>
           )}
         </div>
-
-        {recipients.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            No recipients yet. Import your prospect list into Contacts, then add them here.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-slate-500">
-                  <th className="py-2 pr-4 font-medium">Business</th>
-                  <th className="py-2 pr-4 font-medium">Email</th>
-                  <th className="py-2 pr-4 font-medium">Greeting</th>
-                  <th className="py-2 pr-4 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recipients.map((r) => (
-                  <tr key={r.id} className="border-t border-slate-100">
-                    <td className="py-2 pr-4">{r.company_name ?? '—'}</td>
-                    <td className="py-2 pr-4">{r.email}</td>
-                    <td className="py-2 pr-4">
-                      {r.salutation ? `Hi ${r.salutation},` : 'Hello,'}
-                    </td>
-                    <td className="py-2 pr-4">
-                      {STATUS_LABEL[r.status] ?? r.status}
-                      {r.error && (
-                        <span className="block text-xs text-red-600 max-w-xs truncate" title={r.error}>
-                          {r.error}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
     </div>
   )

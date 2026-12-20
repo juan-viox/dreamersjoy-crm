@@ -75,14 +75,19 @@ async function suppress(token: string): Promise<'ok' | 'not_found' | 'error'> {
   }
 
   // Best-effort audit trail; never fail the opt-out because logging failed.
+  // Logged with contact_id null, because the contact row is about to go and
+  // the FK would null it anyway.
   await supabase
     .from('activities')
     .insert({
       organization_id: recipient.organization_id,
-      contact_id: recipient.contact_id ?? null,
+      contact_id: null,
       type: 'email',
       title: 'Unsubscribed from email',
-      description: `${recipient.email} opted out of marketing email.`,
+      description:
+        `${recipient.email} opted out of marketing email and was removed ` +
+        `from Contacts. The opt-out record remains, so they will not be ` +
+        `emailed again even if the address is re-imported.`,
       completed: true,
       metadata: { email: recipient.email, campaign_id: recipient.campaign_id },
     })
@@ -90,6 +95,28 @@ async function suppress(token: string): Promise<'ok' | 'not_found' | 'error'> {
       () => undefined,
       (e: unknown) => console.error('unsubscribe activity log failed:', e)
     )
+
+  // Remove them from Contacts outright. Someone who asked to be left alone
+  // should not keep turning up in a call list or a future tag.
+  //
+  // What survives: the suppression row above (which is what stops them ever
+  // being emailed again, re-import or not) and the campaign_recipients
+  // ledger, which keeps email, company and salutation denormalised and has
+  // contact_id ON DELETE SET NULL. So there is still a record of what was
+  // sent and that they opted out — only the CRM contact card goes.
+  if (recipient.contact_id) {
+    const { error: deleteError } = await supabase
+      .from('contacts')
+      .delete()
+      .eq('id', recipient.contact_id)
+      .eq('organization_id', recipient.organization_id)
+    if (deleteError) {
+      // Not fatal: the suppression is already in place, which is the part
+      // that legally matters. Leaving the contact behind is untidy, not
+      // dangerous, so the opt-out still reports success.
+      console.error('unsubscribe contact delete failed:', deleteError)
+    }
+  }
 
   return 'ok'
 }

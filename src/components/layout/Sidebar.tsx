@@ -26,6 +26,9 @@ import {
   BarChart3,
   UsersRound,
   Megaphone,
+  Mail,
+  Receipt,
+  Flower2,
 } from 'lucide-react'
 import Avatar from '@/components/shared/Avatar'
 import ThemeToggle from '@/components/shared/ThemeToggle'
@@ -36,9 +39,12 @@ const navItems = [
   { href: '/contacts', label: 'Contacts', icon: Users },
   { href: '/companies', label: 'Companies', icon: Building2 },
   { href: '/deals', label: 'Pipeline', icon: Kanban },
+  { href: '/products', label: 'Catalogue', icon: Flower2 },
+  { href: '/invoices', label: 'Invoices', icon: Receipt },
   { href: '/activities', label: 'Activities', icon: Activity },
   { href: '/tasks', label: 'Tasks', icon: CheckSquare },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { href: '/emails', label: 'Emails', icon: Mail },
   { href: '/campaigns', label: 'Campaigns', icon: Megaphone },
   { href: '/automations', label: 'Automations', icon: Zap },
   { href: '/reports', label: 'Reports', icon: BarChart3 },
