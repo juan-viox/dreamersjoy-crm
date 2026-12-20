@@ -1,7 +1,8 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Upload, ArrowRight, CheckCircle, Loader2, FileSpreadsheet, AlertTriangle } from 'lucide-react'
 
@@ -41,7 +42,7 @@ const FIELD_MAPS: Record<EntityType, { label: string; value: string; required?: 
 export default function ImportPage() {
   const [step, setStep] = useState(1)
   const [entityType, setEntityType] = useState<EntityType>('contacts')
-  const [csvText, setCsvText] = useState('')
+  const [, setCsvText] = useState('')
   const [headers, setHeaders] = useState<string[]>([])
   const [rows, setRows] = useState<string[][]>([])
   const [mapping, setMapping] = useState<Record<string, string>>({})
@@ -134,15 +135,29 @@ export default function ImportPage() {
       return
     }
 
+    // Every table here is tenant-scoped: organization_id is NOT NULL with no
+    // default, and the RLS WITH CHECK compares it to get_user_org_id(). An
+    // import that omits it fails every batch, so resolve it once up front and
+    // stop before touching anything if we cannot.
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not resolve your organization.')
+      setImporting(false)
+      return
+    }
+
     let imported = 0
     let errors = 0
+    let lastErrorMessage = ''
     const batchSize = 50
     const totalRows = rows.length
 
     for (let i = 0; i < totalRows; i += batchSize) {
       const batch = rows.slice(i, i + batchSize)
       const records = batch.map(row => {
-        const record: Record<string, unknown> = {}
+        const record: Record<string, unknown> = { organization_id: orgId }
         for (const [csvHeader, dbField] of Object.entries(mapping)) {
           const idx = headers.indexOf(csvHeader)
           if (idx >= 0 && row[idx]) {
@@ -161,16 +176,23 @@ export default function ImportPage() {
 
       const { error: insertError } = await supabase
         .from(entityType)
-        .insert(records as any[])
+        .insert(records as unknown as never[])
 
       if (insertError) {
         errors += batch.length
+        lastErrorMessage = insertError.message
         console.error('Import batch error:', insertError)
       } else {
         imported += batch.length
       }
 
       setProgress(Math.round(((i + batch.length) / totalRows) * 100))
+    }
+
+    // A failed batch was previously only visible in the browser console, so a
+    // wholly failed import looked like a quiet "0 imported". Surface why.
+    if (errors > 0 && lastErrorMessage) {
+      setError(`${errors} row(s) failed. Last error: ${lastErrorMessage}`)
     }
 
     setResult({ imported, errors })

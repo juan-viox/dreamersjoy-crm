@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import {
   ArrowLeft,
   Plus,
@@ -111,6 +112,7 @@ export default function CustomFieldsPage() {
   }, [activeTab, supabase])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async data fetch on mount / tab change; sets state once fields load
     fetchFields()
   }, [fetchFields])
 
@@ -170,9 +172,19 @@ export default function CustomFieldsPage() {
       setSuccess('Field updated')
     } else {
       const maxSort = fields.length > 0 ? Math.max(...fields.map((f) => f.sort_order)) + 1 : 0
+      let orgId: string
+      try {
+        orgId = await getCurrentOrgId(supabase)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+        setError(msg)
+        return
+      }
+
       const { error: insertError } = await supabase
         .from('custom_field_definitions')
         .insert({
+          organization_id: orgId,
           entity_type: activeTab,
           field_name: fieldName,
           field_label: newLabel.trim(),

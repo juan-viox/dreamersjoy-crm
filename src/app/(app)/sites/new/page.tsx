@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Loader2, Save } from 'lucide-react'
 import { generateApiKey } from '@/lib/utils'
@@ -28,7 +29,18 @@ export default function NewSitePage() {
 
     const apiKey = generateApiKey()
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      setError(msg)
+      setLoading(false)
+      return
+    }
+
     const { error: insertError } = await supabase.from('cinematic_sites').insert({
+      organization_id: orgId,
       name,
       slug,
       domain: domain || null,

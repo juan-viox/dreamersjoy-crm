@@ -19,9 +19,11 @@ import {
   Zap,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Avatar from '@/components/shared/Avatar'
 import ContactTimeline from '@/components/contacts/ContactTimeline'
 import { formatDate } from '@/lib/utils'
+import type { Contact, Activity } from '@/types'
 
 export default function LeadDetailClient({
   contact,
@@ -30,8 +32,8 @@ export default function LeadDetailClient({
   firstStageId,
   firstStageName,
 }: {
-  contact: any
-  activities: any[]
+  contact: Contact
+  activities: Activity[]
   hasDeal: boolean
   firstStageId: string | null
   firstStageName: string | null
@@ -58,9 +60,20 @@ export default function LeadDetailClient({
 
     try {
       // Create a deal from this lead
+      let orgId: string
+      try {
+        orgId = await getCurrentOrgId(supabase)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+        alert(msg)
+        setConverting(false)
+        return
+      }
+
       const { data: deal, error } = await supabase
         .from('deals')
         .insert({
+          organization_id: orgId,
           contact_id: contact.id,
           company_id: contact.company_id || null,
           stage_id: firstStageId,

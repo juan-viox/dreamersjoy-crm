@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Loader2, Save } from 'lucide-react'
 import type { Contact, DealStage } from '@/types'
@@ -44,7 +45,18 @@ export default function NewDealPage() {
 
     const selectedContact = contacts.find(c => c.id === contactId)
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      setError(msg)
+      setLoading(false)
+      return
+    }
+
     const { error: insertError } = await supabase.from('deals').insert({
+      organization_id: orgId,
       title,
       amount: parseFloat(amount) || 0,
       stage_id: stageId,

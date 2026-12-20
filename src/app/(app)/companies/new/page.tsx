@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Loader2, Save } from 'lucide-react'
 
@@ -26,7 +27,18 @@ export default function NewCompanyPage() {
     setLoading(true)
     setError('')
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      setError(msg)
+      setLoading(false)
+      return
+    }
+
     const { error: insertError } = await supabase.from('companies').insert({
+      organization_id: orgId,
       name,
       domain: domain || null,
       industry: industry || null,

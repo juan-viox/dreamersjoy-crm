@@ -4,6 +4,7 @@ import { useState, useMemo, useRef } from 'react'
 import { useGSAP } from '@gsap/react'
 import gsap from 'gsap'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import {
   ChevronLeft,
   ChevronRight,
@@ -178,9 +179,20 @@ export default function CalendarClient({
       return
     }
 
+    let orgId: string
+    try {
+      orgId = await getCurrentOrgId(supabase)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+      alert(msg)
+      setFormLoading(false)
+      return
+    }
+
     const { data, error } = await supabase
       .from('activities')
       .insert({
+        organization_id: orgId,
         user_id: user.id,
         type: formType,
         title: formTitle,

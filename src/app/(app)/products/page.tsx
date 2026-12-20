@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { getCurrentOrgId } from '@/lib/current-org'
 import Link from 'next/link'
 import { ArrowLeft, Plus, Save, Trash2, Loader2, X, Package, Pencil } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
@@ -24,6 +25,7 @@ export default function ProductsPage() {
   const supabase = createClient()
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability, react-hooks/set-state-in-effect -- mount data fetch; loadProducts is defined below and sets state once loaded
     loadProducts()
   }, [])
 
@@ -69,9 +71,19 @@ export default function ProductsPage() {
 
       if (updateError) { setError(updateError.message); setSaving(false); return }
     } else {
+      let orgId: string
+      try {
+        orgId = await getCurrentOrgId(supabase)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Could not resolve your organization.'
+        setError(msg)
+        setSaving(false)
+        return
+      }
+
       const { error: insertError } = await supabase
         .from('products')
-        .insert({ name, description: description || null, price, unit })
+        .insert({ organization_id: orgId, name, description: description || null, price, unit })
 
       if (insertError) { setError(insertError.message); setSaving(false); return }
     }
