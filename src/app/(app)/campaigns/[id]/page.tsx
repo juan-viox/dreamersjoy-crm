@@ -546,6 +546,14 @@ export default function CampaignDetailPage() {
                   photograph moves with it. Leave a marker out and that photograph goes at the
                   top or the bottom instead, so it is never lost.
                 </span>
+                <span className="inline-block mt-2">
+                  To link a word instead of showing a web address, write{' '}
+                  <code className="px-1 py-0.5 bg-slate-100 rounded">
+                    [Winter Edit](https://dreamersjoystudio.com/winter-edit)
+                  </code>{' '}
+                  — the words in square brackets are what the reader sees. Addresses must start
+                  with https.
+                </span>
               </p>
             </div>
           </div>

@@ -139,6 +139,35 @@ function imageSlot(paragraph: string): 1 | 2 | null {
   return key === 'image1' ? 1 : key === 'image2' ? 2 : null
 }
 
+/**
+ * A link written in the copy as [the words people see](https://the-address).
+ *
+ * The body is escaped before it is put into the HTML, which is what stops a
+ * stray angle bracket in someone's company name from breaking every copy of
+ * the email. That escaping also means an <a> tag typed into the composer
+ * arrives as literal text, so links need a syntax of their own.
+ *
+ * Only https addresses match. That is not politeness: the result is written
+ * straight into an href, and a javascript: or data: address there would run
+ * in the reader's mail client. Anything that is not https is left as the
+ * plain text someone typed, where it is visible and can be fixed.
+ */
+const LINK = /\[([^\]\n]+)\]\((https:\/\/[^\s()<>"'\x00-\x1f\x7f]+)\)/gi
+
+/**
+ * Turn the link syntax into anchors. Runs on text that has ALREADY been
+ * escaped, so the label and the address are both safe to interpolate — an
+ * ampersand in a query string has become &amp;, which is what an href
+ * wants anyway.
+ */
+function linkify(escaped: string): string {
+  return escaped.replace(
+    LINK,
+    (_whole, label: string, href: string) =>
+      `<a href="${href}" style="color:#8B7355;text-decoration:underline;">${label}</a>`
+  )
+}
+
 /** Plain-text part, footer included. Sent alongside the HTML part. */
 export function buildText(renderedBody: string, token: string): string {
   // The markers are placeholders for pictures, and a plain-text part has no
@@ -149,6 +178,10 @@ export function buildText(renderedBody: string, token: string): string {
     .split(/\n{2,}/)
     .filter((p) => imageSlot(p) === null)
     .join('\n\n')
+    // Plain text cannot hide an address behind a word, so it shows both.
+    // Dropping the address would leave "the Winter Edit" pointing nowhere
+    // for anyone reading the text part.
+    .replace(LINK, (_whole, label: string, href: string) => `${label} (${href})`)
 
   return [
     text,
@@ -229,7 +262,11 @@ export function buildHtml(
         placed[slot] = true
         return slot === 1 ? inline1 : inline2
       }
-      return `<p style="margin:0 0 16px;line-height:1.6;">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`
+      // Escape first, then make links out of the syntax, then turn the
+      // single newlines inside a paragraph into breaks. In that order the
+      // markup this function adds is the only markup that survives.
+      const text = linkify(escapeHtml(p)).replace(/\n/g, '<br/>')
+      return `<p style="margin:0 0 16px;line-height:1.6;">${text}</p>`
     })
     .join('')
 
