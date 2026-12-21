@@ -252,12 +252,31 @@ export default function CampaignDetailPage() {
 
   async function confirmTest() {
     setError('')
-    const { error: e } = await supabase
+    // .select() matters here. Without it this update reports success when
+    // row-level security filtered the row out, because "no rows matched"
+    // is not an error — and the button then does nothing at all, with
+    // nothing on screen to say why. A super admin from another
+    // organization hits exactly that: the select policy lets them read
+    // this campaign, the update policy does not let them write it.
+    const { data, error: e } = await supabase
       .from('campaigns')
       .update({ test_confirmed_at: new Date().toISOString() })
       .eq('id', id)
-    if (e) setError(e.message)
-    else load()
+      .select('id')
+
+    if (e) {
+      setError(e.message)
+      return
+    }
+    if (!data || data.length === 0) {
+      setError(
+        'Your account can see this campaign but is not allowed to change ' +
+          'it, so nothing was saved. Sign in as a user belonging to the ' +
+          'organization that owns this campaign and try again.'
+      )
+      return
+    }
+    load()
   }
 
   async function sendBatch() {
