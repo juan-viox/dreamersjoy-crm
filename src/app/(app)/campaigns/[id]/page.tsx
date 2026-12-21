@@ -785,6 +785,11 @@ export default function CampaignDetailPage() {
               <ul className="space-y-2">
                 {schedules.map((s) => {
                   const pending = s.status === 'scheduled' || s.status === 'sending'
+                  // A note on a wave that is still queued is the cron saying
+                  // why it could not go out yet and will try again — not a
+                  // failure. Colouring it like one would send someone hunting
+                  // for a broken thing when all it needs is the unlock button.
+                  const waiting = s.status === 'scheduled' && !!s.error
                   return (
                     <li
                       key={s.id}
@@ -799,7 +804,13 @@ export default function CampaignDetailPage() {
                           {s.result?.sent != null && ` · ${s.result.sent} sent`}
                         </div>
                         {s.error && (
-                          <div className="text-xs text-red-600 mt-1 break-words">{s.error}</div>
+                          <div
+                            className={`text-xs mt-1 break-words ${
+                              waiting ? 'text-amber-700' : 'text-red-600'
+                            }`}
+                          >
+                            {waiting ? `Waiting — ${s.error}` : s.error}
+                          </div>
                         )}
                       </div>
                       {pending && (
