@@ -125,9 +125,60 @@ export function buildText(renderedBody: string, token: string): string {
   ].join('\n')
 }
 
+/** Images a campaign shows above and below its message. Both optional. */
+export interface CampaignImages {
+  /** Shown above the message. */
+  heroUrl?: string | null
+  /** Shown below the message, before the footer. */
+  secondUrl?: string | null
+  /** Where both images link to. Defaults to the site. */
+  linkUrl?: string | null
+  /** Alt text, read aloud and shown while images are blocked. */
+  heroAlt?: string | null
+  secondAlt?: string | null
+}
+
+/**
+ * One image block, built for email clients rather than browsers.
+ *
+ * The `width` attribute is there for Outlook on Windows, which renders
+ * through Word and ignores CSS width; `max-width` in the style keeps every
+ * other client from overflowing the 560px column on a phone. `height:auto`
+ * stops Outlook stretching the image, and `border:0` removes the blue link
+ * ring older clients draw around a linked image.
+ *
+ * Only https URLs are allowed through. The URL is interpolated into an
+ * attribute, so anything else — javascript:, data:, a stray quote — is a
+ * way to inject markup into every recipient's mail.
+ */
+function imageBlock(src: string, alt: string, href: string, marginTop: string): string {
+  if (!/^https:\/\/[^\s"'<>]+$/i.test(src)) return ''
+  const safeHref = /^https:\/\/[^\s"'<>]+$/i.test(href) ? href : crmConfig.siteUrl
+  const img =
+    `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="560" ` +
+    `style="display:block;width:100%;max-width:560px;height:auto;border:0;` +
+    `outline:none;text-decoration:none;border-radius:4px;"/>`
+  return (
+    `<div style="margin:${marginTop} 0 24px;">` +
+    `<a href="${escapeHtml(safeHref)}" style="text-decoration:none;border:0;">${img}</a>` +
+    `</div>`
+  )
+}
+
 /** HTML part. Inline styles only — email clients strip <style> blocks. */
-export function buildHtml(renderedBody: string, token: string): string {
+export function buildHtml(
+  renderedBody: string,
+  token: string,
+  images: CampaignImages = {}
+): string {
   const url = unsubscribeUrl(token)
+  const link = images.linkUrl?.trim() || crmConfig.siteUrl
+  const hero = images.heroUrl?.trim()
+    ? imageBlock(images.heroUrl.trim(), images.heroAlt?.trim() || '', link, '0')
+    : ''
+  const second = images.secondUrl?.trim()
+    ? imageBlock(images.secondUrl.trim(), images.secondAlt?.trim() || '', link, '8px')
+    : ''
   const paragraphs = renderedBody
     .trim()
     .split(/\n{2,}/)
@@ -140,7 +191,9 @@ export function buildHtml(renderedBody: string, token: string): string {
   return `<!doctype html>
 <html><body style="margin:0;padding:0;background:#fafaf8;">
 <div style="max-width:560px;margin:0 auto;padding:28px 22px;font-family:Georgia,'Times New Roman',serif;font-size:16px;color:#1a1a2e;">
+${hero}
 ${paragraphs}
+${second}
 <hr style="border:none;border-top:1px solid #e3ddd4;margin:28px 0 14px;"/>
 <div style="font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:1.5;color:#6b6760;">
 <div style="font-weight:600;color:#334155;">${escapeHtml(crmConfig.name)}</div>
