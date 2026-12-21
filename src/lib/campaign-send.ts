@@ -84,7 +84,26 @@ export type SendOutcome =
       message?: string
       warning?: string
     }
-  | { ok: false; status: number; error: string }
+  | {
+      ok: false
+      status: number
+      error: string
+      /**
+       * Whether waiting could fix this on its own.
+       *
+       * The distinction only matters to a scheduled wave. A person clicking
+       * Send reads the error and acts on it; the cron has nobody to read to,
+       * so it has to decide for itself whether to give up. "Sending is still
+       * locked" and "the key is not set yet" are states somebody is about to
+       * change, and a wave that gives up on them is a wave that silently
+       * never goes out. "This campaign is cancelled" will never change by
+       * waiting, and retrying it forever would hide a real mistake.
+       *
+       * Default false: a new failure is permanent until someone has thought
+       * about whether it should not be.
+       */
+      retryable: boolean
+    }
 
 export interface RunCampaignSendOptions {
   campaignId: string
@@ -114,6 +133,7 @@ export async function runCampaignSend(
       ok: false,
       status: 503,
       error: 'RESEND_API_KEY is not configured — cannot send a campaign.',
+      retryable: true,
     }
   }
 
@@ -122,7 +142,7 @@ export async function runCampaignSend(
     postalAddress = getPostalAddress()
   } catch (err) {
     if (err instanceof MissingPostalAddressError) {
-      return { ok: false, status: 503, error: err.message }
+      return { ok: false, status: 503, error: err.message, retryable: true }
     }
     throw err
   }
@@ -136,9 +156,9 @@ export async function runCampaignSend(
     .maybeSingle()
 
   if (campaignError) throw campaignError
-  if (!campaign) return { ok: false, status: 404, error: 'Campaign not found' }
+  if (!campaign) return { ok: false, status: 404, error: 'Campaign not found', retryable: false }
   if (campaign.status === 'cancelled') {
-    return { ok: false, status: 409, error: 'Campaign is cancelled' }
+    return { ok: false, status: 409, error: 'Campaign is cancelled', retryable: false }
   }
 
   // Same images for the test and the real send, so what she approves in the
@@ -164,6 +184,7 @@ export async function runCampaignSend(
         'Campaign would send from a no-reply address. Set RESEND_FROM_EMAIL ' +
         '(or the campaign From address) to a real, monitored mailbox on a ' +
         'domain verified in Resend before sending.',
+      retryable: true,
     }
   }
 
@@ -173,6 +194,7 @@ export async function runCampaignSend(
       ok: false,
       status: 409,
       error: 'This campaign has no audience tag. Choose who it goes to first.',
+      retryable: true,
     }
   }
 
@@ -191,6 +213,7 @@ export async function runCampaignSend(
       error:
         `Nobody carries the tag "${tag}" with a deliverable email address. ` +
         `Tag some contacts first.`,
+      retryable: true,
     }
   }
 
@@ -202,6 +225,7 @@ export async function runCampaignSend(
         ok: false,
         status: 400,
         error: 'Give a valid address to send the test to.',
+      retryable: false,
       }
     }
 
@@ -238,6 +262,7 @@ export async function runCampaignSend(
         ok: false,
         status: 502,
         error: `Resend rejected the test (${res.status}): ${detail}`.slice(0, 600),
+      retryable: false,
       }
     }
 
@@ -272,6 +297,7 @@ export async function runCampaignSend(
       error:
         'Send a test first and confirm it looks right. Nothing goes to the ' +
         'list until you have read a copy yourself.',
+      retryable: true,
     }
   }
 

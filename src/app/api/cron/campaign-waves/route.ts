@@ -23,6 +23,20 @@ import { runCampaignSend } from '@/lib/campaign-send'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
+/**
+ * How long a wave keeps waiting for a fixable problem to clear before it
+ * gives up and marks itself failed.
+ *
+ * It has to be bounded. A wave that retries forever is as silent as one
+ * that fails without saying so: it would sit on the page reading
+ * "scheduled" months after its date, and nobody would notice. A day is
+ * long enough to cover an evening's delay or a morning's — somebody
+ * reading the test copy over breakfast rather than the night before — and
+ * short enough that a wave which never cleared is still obviously
+ * connected to the day it was meant to go out.
+ */
+const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000
+
 interface ScheduleRow {
   id: string
   campaign_id: string
@@ -89,11 +103,53 @@ async function handle(request: Request) {
     })
 
     if (!outcome.ok) {
+      // A wave that is merely not ready yet must not be written off. The
+      // commonest case by far is that sending is still locked because
+      // nobody has read the test copy yet — a state that ends the moment
+      // somebody clicks a button. Giving up on it would mean the wave
+      // never goes out and nothing says so, which is the worst of the
+      // three possible outcomes: worse than sending late, and much worse
+      // than failing loudly.
+      const waitedFor = Date.now() - new Date(schedule.scheduled_at).getTime()
+      const stillWorthWaiting = outcome.retryable && waitedFor < RETRY_WINDOW_MS
+
+      if (stillWorthWaiting) {
+        // Back to 'scheduled', because that is the truth: this wave is not
+        // sending. Leaving it on 'sending' would retry just the same but
+        // would read, to anyone looking at the page, as though it were
+        // already going out.
+        await supabase
+          .from('campaign_schedules')
+          .update({
+            status: 'scheduled',
+            started_at: null,
+            error: outcome.error.slice(0, 1000),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', schedule.id)
+
+        return NextResponse.json({
+          ok: true,
+          fired: 0,
+          waiting: true,
+          schedule_id: schedule.id,
+          audience_tag: schedule.audience_tag,
+          reason: outcome.error,
+          retry_until: new Date(
+            new Date(schedule.scheduled_at).getTime() + RETRY_WINDOW_MS
+          ).toISOString(),
+        })
+      }
+
       await supabase
         .from('campaign_schedules')
         .update({
           status: 'failed',
-          error: outcome.error.slice(0, 1000),
+          error: (outcome.retryable
+            ? `Gave up after waiting ${Math.round(RETRY_WINDOW_MS / 3_600_000)} ` +
+              `hours for this to clear: ${outcome.error}`
+            : outcome.error
+          ).slice(0, 1000),
           updated_at: new Date().toISOString(),
         })
         .eq('id', schedule.id)
@@ -103,6 +159,7 @@ async function handle(request: Request) {
         schedule_id: schedule.id,
         audience_tag: schedule.audience_tag,
         error: outcome.error,
+        gave_up_waiting: outcome.retryable,
       })
     }
 
