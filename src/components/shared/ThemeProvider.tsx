@@ -16,7 +16,6 @@ const STORAGE_KEY = 'viox-crm-theme'
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('dark')
-  const [mounted, setMounted] = useState(false)
 
   // Read saved theme on mount. localStorage is unavailable during SSR, so this
   // must run in an effect rather than a lazy useState initializer.
@@ -34,7 +33,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } catch {
       document.documentElement.setAttribute('data-theme', 'dark')
     }
-    setMounted(true)
   }, [])
 
   const setTheme = useCallback((newTheme: Theme) => {
@@ -51,11 +49,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setTheme(theme === 'dark' ? 'light' : 'dark')
   }, [theme, setTheme])
 
-  // Prevent flash of wrong theme
-  if (!mounted) {
-    return <>{children}</>
-  }
-
+  // The context is provided unconditionally. An earlier version returned bare
+  // children until a mount effect had run, which left every child rendering
+  // outside the provider on the server and on the first client pass — any
+  // useTheme() caller in that pass threw. The flash of the wrong theme is
+  // already prevented by the inline script in app/layout.tsx, which sets
+  // data-theme from localStorage before first paint.
   return (
     <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
       {children}
