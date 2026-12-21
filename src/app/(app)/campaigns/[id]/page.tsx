@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { listAudienceTags, resolveAudience, type Audience } from '@/lib/campaign-audience'
-import { MERGE_FIELDS, renderBody } from '@/lib/campaign-email'
+import { IMAGE_MARKERS, MERGE_FIELDS, renderBody } from '@/lib/campaign-email'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import {
@@ -534,6 +534,17 @@ export default function CampaignDetailPage() {
                   Capitals and spaces do not matter. {'{{greeting}}'} becomes &ldquo;Hi
                   Sarah,&rdquo; when we know the name and &ldquo;Hello,&rdquo; when we don&rsquo;t.
                   Your studio name, town and an unsubscribe link are added automatically.
+                </span>
+                <span className="inline-block mt-2">
+                  Put{' '}
+                  {IMAGE_MARKERS.map((f) => (
+                    <code key={f} className="mx-0.5 px-1 py-0.5 bg-slate-100 rounded">
+                      {f}
+                    </code>
+                  ))}{' '}
+                  on a line of their own to place the two photographs. Move the line and the
+                  photograph moves with it. Leave a marker out and that photograph goes at the
+                  top or the bottom instead, so it is never lost.
                 </span>
               </p>
             </div>
