@@ -112,10 +112,46 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;')
 }
 
+/**
+ * The markers a body uses to say where its photographs go.
+ *
+ * A paragraph consisting of nothing but {{image1}} or {{image2}} is replaced
+ * by that photograph. Anywhere else the marker is left alone, the same way an
+ * unrecognised merge field is, so a typo shows up in the preview instead of
+ * quietly moving a picture.
+ *
+ * Position lives in the copy rather than in this file because it is a writing
+ * decision, not an engineering one: a photograph belongs after the sentence it
+ * illustrates, and which sentence that is changes with every edit. Hard-coding
+ * "after the third paragraph" would silently point at the wrong paragraph the
+ * first time a line was added above it.
+ */
+export const IMAGE_MARKERS = ['{{image1}}', '{{image2}}'] as const
+
+/**
+ * Which photograph a paragraph asks for, if it is a marker and nothing else.
+ * Spelling is normalised like a merge field, so {{Image 1}} also works.
+ */
+function imageSlot(paragraph: string): 1 | 2 | null {
+  const m = paragraph.trim().match(/^\{\{\s*([^{}]+?)\s*\}\}$/)
+  if (!m) return null
+  const key = m[1].toLowerCase().replace(/[^a-z0-9]/g, '')
+  return key === 'image1' ? 1 : key === 'image2' ? 2 : null
+}
+
 /** Plain-text part, footer included. Sent alongside the HTML part. */
 export function buildText(renderedBody: string, token: string): string {
+  // The markers are placeholders for pictures, and a plain-text part has no
+  // pictures. Dropping the paragraph entirely is right: leaving "{{image1}}"
+  // sitting in the message is worse than leaving a gap.
+  const text = renderedBody
+    .trim()
+    .split(/\n{2,}/)
+    .filter((p) => imageSlot(p) === null)
+    .join('\n\n')
+
   return [
-    renderedBody.trim(),
+    text,
     '',
     '—',
     crmConfig.name,
@@ -125,11 +161,11 @@ export function buildText(renderedBody: string, token: string): string {
   ].join('\n')
 }
 
-/** Images a campaign shows above and below its message. Both optional. */
+/** The two photographs a campaign can carry. Both optional. */
 export interface CampaignImages {
-  /** Shown above the message. */
+  /** Placed where {{image1}} appears, or above the message if it does not. */
   heroUrl?: string | null
-  /** Shown below the message, before the footer. */
+  /** Placed where {{image2}} appears, or below the message if it does not. */
   secondUrl?: string | null
   /** Where both images link to. Defaults to the site. */
   linkUrl?: string | null
@@ -173,27 +209,43 @@ export function buildHtml(
 ): string {
   const url = unsubscribeUrl(token)
   const link = images.linkUrl?.trim() || crmConfig.siteUrl
-  const hero = images.heroUrl?.trim()
-    ? imageBlock(images.heroUrl.trim(), images.heroAlt?.trim() || '', link, '0')
-    : ''
-  const second = images.secondUrl?.trim()
-    ? imageBlock(images.secondUrl.trim(), images.secondAlt?.trim() || '', link, '8px')
-    : ''
+
+  const block = (src: string | null | undefined, alt: string | null | undefined, top: string) =>
+    src?.trim() ? imageBlock(src.trim(), alt?.trim() || '', link, top) : ''
+
+  // Sitting between two paragraphs, a photograph wants a little air above it.
+  // Sitting at the very top of the email it does not, because the wrapper
+  // already supplies the padding.
+  const inline1 = block(images.heroUrl, images.heroAlt, '8px')
+  const inline2 = block(images.secondUrl, images.secondAlt, '8px')
+
+  const placed = { 1: false, 2: false }
   const paragraphs = renderedBody
     .trim()
     .split(/\n{2,}/)
-    .map(
-      (p) =>
-        `<p style="margin:0 0 16px;line-height:1.6;">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`
-    )
+    .map((p) => {
+      const slot = imageSlot(p)
+      if (slot) {
+        placed[slot] = true
+        return slot === 1 ? inline1 : inline2
+      }
+      return `<p style="margin:0 0 16px;line-height:1.6;">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`
+    })
     .join('')
+
+  // A body written before the markers existed, or one where a marker was
+  // deleted by accident, still shows both photographs: the first above the
+  // message and the second below it, which is where they used to go. Losing
+  // a picture silently would be the worse failure.
+  const above = placed[1] ? '' : block(images.heroUrl, images.heroAlt, '0')
+  const below = placed[2] ? '' : inline2
 
   return `<!doctype html>
 <html><body style="margin:0;padding:0;background:#fafaf8;">
 <div style="max-width:560px;margin:0 auto;padding:28px 22px;font-family:Georgia,'Times New Roman',serif;font-size:16px;color:#1a1a2e;">
-${hero}
+${above}
 ${paragraphs}
-${second}
+${below}
 <hr style="border:none;border-top:1px solid #e3ddd4;margin:28px 0 14px;"/>
 <div style="font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:1.5;color:#6b6760;">
 <div style="font-weight:600;color:#334155;">${escapeHtml(crmConfig.name)}</div>
