@@ -4,6 +4,7 @@ import {
   MissingPostalAddressError,
   buildHtml,
   buildText,
+  type CampaignImages,
   getPostalAddress,
   listUnsubscribeHeaders,
   renderBody,
@@ -140,6 +141,16 @@ export async function runCampaignSend(
     return { ok: false, status: 409, error: 'Campaign is cancelled' }
   }
 
+  // Same images for the test and the real send, so what she approves in the
+  // test is byte-for-byte what the list receives.
+  const images: CampaignImages = {
+    heroUrl: campaign.hero_image_url,
+    heroAlt: campaign.hero_image_alt,
+    secondUrl: campaign.second_image_url,
+    secondAlt: campaign.second_image_alt,
+    linkUrl: campaign.image_link_url,
+  }
+
   const { from, replyTo } = resolveFrom(
     campaign.from_name,
     campaign.from_email,
@@ -217,7 +228,7 @@ export async function runCampaignSend(
         to: [dest],
         subject: `[TEST] ${renderBody(campaign.subject, vars)}`,
         text: buildText(rendered, token),
-        html: buildHtml(rendered, token),
+        html: buildHtml(rendered, token, images),
       }),
     })
 
@@ -381,7 +392,7 @@ export async function runCampaignSend(
           to: [r.email],
           subject: renderedSubject,
           text: buildText(rendered, r.unsubscribe_token),
-          html: buildHtml(rendered, r.unsubscribe_token),
+          html: buildHtml(rendered, r.unsubscribe_token, images),
           headers: listUnsubscribeHeaders(r.unsubscribe_token),
         }),
       })
