@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { runCampaignSend } from '@/lib/campaign-send'
+import { describeError } from '@/lib/describe-error'
 
 /**
  * Fires scheduled campaign waves that have come due.
@@ -198,7 +199,7 @@ async function handle(request: Request) {
       finished,
     })
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
+    const message = describeError(err)
     await supabase
       .from('campaign_schedules')
       .update({

@@ -63,10 +63,12 @@ async function suppress(token: string): Promise<'ok' | 'not_found' | 'error'> {
       reason: 'unsubscribed',
       source_campaign_id: recipient.campaign_id,
     },
-    // Suppression is unique per (organization_id, lower(email)) -- the list
+    // Suppression is unique per (organization_id, email_lower) -- the list
     // is per tenant, so one tenant's opt-out must not silently swallow
-    // another's.
-    { onConflict: 'organization_id,email', ignoreDuplicates: true }
+    // another's. email_lower is a stored generated column holding
+    // lower(email); the conflict target has to name a real column, because
+    // PostgREST cannot express ON CONFLICT (lower(email)).
+    { onConflict: 'organization_id,email_lower', ignoreDuplicates: true }
   )
 
   if (insertError) {
