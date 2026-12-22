@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resolveAudience } from '@/lib/campaign-audience'
+import { describeError } from '@/lib/describe-error'
 import {
   MissingPostalAddressError,
   buildHtml,
@@ -302,8 +303,10 @@ export async function runCampaignSend(
   }
 
   // Write a ledger row for everyone on the list who does not have one yet.
-  // The unique index on (campaign_id, lower(email)) makes this idempotent,
-  // so a re-run cannot double-email anyone.
+  // The unique index on (campaign_id, email_lower) makes this idempotent,
+  // so a re-run cannot double-email anyone. email_lower is a stored generated
+  // column holding lower(email); the conflict target has to name a real
+  // column, because PostgREST cannot express ON CONFLICT (lower(email)).
   const audienceEmails = audience.members.map((m) => m.email)
   const { data: existing, error: existingError } = await supabase
     .from('campaign_recipients')
@@ -326,7 +329,10 @@ export async function runCampaignSend(
   if (newRows.length) {
     const { error: insertError } = await supabase
       .from('campaign_recipients')
-      .upsert(newRows, { onConflict: 'campaign_id,email', ignoreDuplicates: true })
+      .upsert(newRows, {
+        onConflict: 'campaign_id,email_lower',
+        ignoreDuplicates: true,
+      })
     if (insertError) throw insertError
   }
 
@@ -465,7 +471,7 @@ export async function runCampaignSend(
         .from('campaign_recipients')
         .update({
           status: 'failed',
-          error: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+          error: describeError(err).slice(0, 500),
         })
         .eq('id', r.id)
       failed++
